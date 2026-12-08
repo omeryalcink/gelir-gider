@@ -1,10 +1,11 @@
 import { Bell, ChevronRight, Database, Download, LogOut, Palette, Tags, Upload, User, FileSpreadsheet, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { deleteCategory, uid, upsertRow } from '../lib/ops'
-import { fmtDate } from '../lib/format'
+import { getRates, peekRates, rateOf, type Rates } from '../lib/fx'
+import { buildReport, deliver, fileName, makePdf, makeXlsx, preloadPdf } from '../lib/report'
 import { disablePush, enablePush, getPushState, isIOS, testNotification, type PushState } from '../lib/push'
 import { supabase } from '../lib/supabase'
-import { occurrencesBetween, type Category, type DB, type Kind } from '../shared/core'
+import { type Category, type DB, type Kind } from '../shared/core'
 import { clearLocalCopies, useStore } from '../store'
 import { Confirm, Page, Radio, Sheet, Switch } from '../ui'
 import { SecuritySection } from './Security'
@@ -56,10 +57,7 @@ export function SettingsScreen() {
     const blob = new Blob([JSON.stringify({ app: 'gelir-gider', version: 1, exported_at: new Date().toISOString(), ...db }, null, 2)], {
       type: 'application/json',
     })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `gelir-gider-yedek-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
+    void deliver(blob, `gelir-gider-yedek-${new Date().toISOString().slice(0, 10)}.json`)
   }
 
   const pickFile = () => {
@@ -199,7 +197,7 @@ export function SettingsScreen() {
             <FileSpreadsheet />
           </span>
           <span className="t">
-            Excel'e aktar (CSV)<small>Seçtiğin tarih aralığındaki tüm kayıtlar</small>
+            Rapor al (PDF / Excel)<small>Seçtiğin tarih aralığındaki kayıtlar, düzenli tablo halinde</small>
           </span>
         </button>
       </div>
@@ -232,7 +230,7 @@ export function SettingsScreen() {
       {isIOS() && <p className="small-note">İpucu: Uygulamayı Safari'de açıp Paylaş → "Ana Ekrana Ekle" ile kurduysan tam ekran çalışır ve bildirim alabilir.</p>}
 
       {page === 'cats' && <CategoryManager onClose={() => setPage(null)} />}
-      {csvOpen && <CsvExport onClose={() => setCsvOpen(false)} />}
+      {csvOpen && <ReportExport onClose={() => setCsvOpen(false)} />}
       {restore && <RestoreConfirm data={restore} onClose={() => setRestore(null)} />}
     </div>
   )
@@ -256,45 +254,42 @@ function RestoreConfirm({ data, onClose }: { data: DB; onClose: () => void }) {
   )
 }
 
-function CsvExport({ onClose }: { onClose: () => void }) {
-  const { db, today } = useStore()
+function ReportExport({ onClose }: { onClose: () => void }) {
+  const { db, today, toast } = useStore()
   const [from, setFrom] = useState(today.slice(0, 4) + '-01-01')
   const [to, setTo] = useState(today.slice(0, 4) + '-12-31')
   const [kind, setKind] = useState<'all' | Kind>('all')
-  const run = () => {
-    const cats = new Map(db.categories.map((c) => [c.id, c.name]))
-    const rows = occurrencesBetween(db, from, to).filter((o) => kind === 'all' || o.kind === kind)
-    const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
-    const dec = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',')
-    const lines = [
-      ['Tarih', 'Tür', 'Ad', 'Kategori', 'Tutar', 'Para birimi', 'Durum', 'Ödenen', 'Kalan', 'Kartla'].map(esc).join(';'),
-      ...rows.map((o) =>
-        [
-          fmtDate(o.date),
-          o.kind === 'expense' ? 'Gider' : 'Gelir',
-          o.name,
-          cats.get(o.category_id ?? '') ?? '',
-          dec(o.amount),
-          o.currency,
-          o.status === 'paid' ? 'Ödendi' : o.status === 'partial' ? 'Kısmi' : o.status === 'card' ? 'Kart' : 'Ödenmedi',
-          dec(o.paid),
-          dec(o.remaining),
-          o.series.card_paid ? 'Evet' : 'Hayır',
-        ]
-          .map(esc)
-          .join(';'),
-      ),
-    ]
-    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `gelir-gider-${from}_${to}.csv`
-    a.click()
-    onClose()
+  const [busy, setBusy] = useState(false)
+  const [rates, setRates] = useState<Rates | null>(() => peekRates(today))
+  // Paylaş menüsü dokunuşa hemen yanıt vermeli; kütüphane, yazı tipi ve kur önceden hazırlanır.
+  useEffect(() => {
+    void preloadPdf().catch(() => {})
+    void getRates(today).then((r) => r && setRates(r))
+  }, [today])
+
+  const run = async (type: 'pdf' | 'xlsx') => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const r = rates ?? (await getRates(today))
+      const report = buildReport(db, from, to, kind, (c) => rateOf(r, c))
+      if (report.rates.some((x) => !isFinite(x.rate))) {
+        toast('Döviz kuru alınamadı, internet bağlantını kontrol et')
+        return
+      }
+      const blob = type === 'pdf' ? makePdf(report, await preloadPdf()) : await makeXlsx(report)
+      await deliver(blob, fileName(report, type))
+      onClose()
+    } catch (e) {
+      console.error(e)
+      toast('Rapor oluşturulamadı')
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Sheet onClose={onClose}>
-      <h3 style={{ margin: '4px 4px 14px' }}>Excel'e aktar</h3>
+      <h3 style={{ margin: '4px 4px 14px' }}>Rapor al</h3>
       <div className="list">
         <label className="item">
           <span className="t">Başlangıç</span>
@@ -313,9 +308,14 @@ function CsvExport({ onClose }: { onClose: () => void }) {
           </select>
         </label>
       </div>
-      <button className="btn primary block" onClick={run}>
-        İndir
-      </button>
+      <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+        <button className="btn primary" style={{ flex: 1, width: 'auto', marginTop: 0 }} disabled={busy} onClick={() => void run('pdf')}>
+          PDF olarak
+        </button>
+        <button className="btn outline" style={{ flex: 1, width: 'auto', marginTop: 0 }} disabled={busy} onClick={() => void run('xlsx')}>
+          Excel olarak
+        </button>
+      </div>
     </Sheet>
   )
 }
