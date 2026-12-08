@@ -9,7 +9,7 @@ import { catColor, Confirm, Dialog, Radio, Sheet, useCategories } from '../ui'
 import { EntryForm } from './EntryForm'
 
 export function Detail({ seriesId, due, onClose }: { seriesId: string; due: string; onClose: () => void }) {
-  const { db, today, commit, hidden, toast } = useStore()
+  const { db, today, late, commit, hidden, toast } = useStore()
   const fx = useFx()
   const o = findOccurrence(db, seriesId, due)
   const cats = useCategories(o?.kind ?? 'expense')
@@ -26,7 +26,7 @@ export function Detail({ seriesId, due, onClose }: { seriesId: string; due: stri
   const recurring = o.series.freq !== 'once'
   const cat = cats.find((c) => c.id === o.category_id)
   const tl = fx.toTRY(o.amount, o.currency, o.date)
-  const overdue = (o.status === 'unpaid' || o.status === 'partial') && o.date < today
+  const overdue = (o.status === 'unpaid' || o.status === 'partial') && o.date < late
 
   const doEdit = (ch: Changes, scope: Scope) => {
     commit(editOccurrence(db, o, ch, scope))

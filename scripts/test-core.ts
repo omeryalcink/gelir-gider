@@ -1,6 +1,6 @@
 // Çekirdek mantık testleri: npx tsx scripts/test-core.ts
 import assert from 'node:assert/strict'
-import { addMonths, countDue, dueDates, endForCount, occurrencesBetween, DEFAULT_SETTINGS, type DB } from '../src/shared/core'
+import { addMonths, countDue, dueDates, endForCount, lateBefore, occurrencesBetween, DEFAULT_SETTINGS, type DB } from '../src/shared/core'
 import { addSeries, applyMutation, deleteOccurrence, editOccurrence, togglePaid, type Changes } from '../src/lib/ops'
 
 ;(globalThis as any).crypto ??= (await import('node:crypto')).webcrypto
@@ -122,6 +122,13 @@ t('kısmi ödeme', () => {
   assert.equal(o2.remaining, 30)
   db = applyMutation(db, togglePaid(o2, '2026-12-08'))
   assert.equal(occ(db, '2026-12')[0].status, 'paid')
+})
+
+t('bildirim saati geçince bugünküler gecikir', () => {
+  const tz = 'Europe/Istanbul' // UTC+3
+  assert.equal(lateBefore(tz, '15:00', new Date('2026-12-08T11:59:00Z')), '2026-12-08') // 14:59: bugünkü henüz gelecek
+  assert.equal(lateBefore(tz, '15:00', new Date('2026-12-08T12:00:00Z')), '2026-12-09') // 15:00: bugünkü gecikti
+  assert.equal(lateBefore(tz, '09:30', new Date('2026-12-31T21:10:00Z')), '2027-01-01') // 00:10 yeni gün, saat gelmedi
 })
 
 console.log(`\n${ok} test geçti`)

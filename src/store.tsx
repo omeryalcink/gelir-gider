@@ -1,13 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { backend } from './lib/backend'
 import { applyMutation, DEFAULT_CATEGORIES, emptyMutation, uid, type Mutation } from './lib/ops'
-import { DEFAULT_SETTINGS, todayIn, type DB, type Settings } from './shared/core'
+import { DEFAULT_SETTINGS, lateBefore, todayIn, type DB, type Settings } from './shared/core'
 
 interface StoreValue {
   db: DB
   status: 'loading' | 'ready' | 'error'
   error: string | null
   today: string
+  /** Bu tarihten önceki ödenmemişler gecikmiştir (bildirim saati geçtiyse bugünküler de dahil). */
+  late: string
   commit: (m: Mutation) => void
   setSettings: (patch: Partial<Settings>) => void
   replaceAll: (db: DB) => Promise<void>
@@ -82,6 +84,7 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
   const [hidden, setHiddenState] = useState(() => localStorage.getItem('gg-hidden') === '1')
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [today, setToday] = useState(() => todayIn(DEFAULT_SETTINGS.timezone))
+  const [late, setLate] = useState(() => lateBefore(DEFAULT_SETTINGS.timezone, DEFAULT_SETTINGS.notify_time))
   const [pending, setPending] = useState(() => readQueue(user).length)
   const [offline, setOffline] = useState(false)
   const toastTimer = useRef<number | undefined>(undefined)
@@ -168,6 +171,7 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
       const next = applyQueue(loaded, readQueue(user))
       set(next)
       setToday(todayIn(next.settings.timezone))
+      setLate(lateBefore(next.settings.timezone, next.settings.notify_time))
       setStatus('ready')
       setError(null)
       setOffline(false)
@@ -178,6 +182,7 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
         // İnternet yok: telefondaki son kopyayla aç.
         set(applyQueue(cached, []))
         setToday(todayIn(cached.settings.timezone))
+        setLate(lateBefore(cached.settings.timezone, cached.settings.notify_time))
         setStatus('ready')
         setOffline(true)
       } else {
@@ -192,6 +197,7 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         setToday(todayIn(dbRef.current.settings.timezone))
+        setLate(lateBefore(dbRef.current.settings.timezone, dbRef.current.settings.notify_time))
         if (cloud) void load()
       }
     }
@@ -206,6 +212,18 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
       window.removeEventListener('online', onOnline)
     }
   }, [load, flush, cloud])
+
+  // Uygulama açıkken bildirim saati veya gece yarısı geçerse bugünküler kendiliğinden "Geciken"e geçsin.
+  const { timezone, notify_time } = db.settings
+  useEffect(() => {
+    const tick = () => {
+      setToday(todayIn(timezone))
+      setLate(lateBefore(timezone, notify_time))
+    }
+    tick()
+    const t = window.setInterval(tick, 30_000)
+    return () => window.clearInterval(t)
+  }, [timezone, notify_time])
 
   const commit = useCallback(
     (m: Mutation) => {
@@ -261,8 +279,8 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
   }
 
   const value = useMemo<StoreValue>(
-    () => ({ db, status, error, today, commit, setSettings, replaceAll, reload: load, hidden, setHidden, toast, toastMsg, pending, offline }),
-    [db, status, error, today, commit, setSettings, replaceAll, load, hidden, toast, toastMsg, pending, offline],
+    () => ({ db, status, error, today, late, commit, setSettings, replaceAll, reload: load, hidden, setHidden, toast, toastMsg, pending, offline }),
+    [db, status, error, today, late, commit, setSettings, replaceAll, load, hidden, toast, toastMsg, pending, offline],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

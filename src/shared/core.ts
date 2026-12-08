@@ -172,6 +172,16 @@ export function todayIn(tz: string, now: Date = new Date()): string {
   return f.format(now)
 }
 
+/**
+ * Bu tarihten önceki ödenmemiş kalemler gecikmiş sayılır.
+ * Bildirim saati geçtiyse bugünküler de gecikmiştir (sınır yarın olur), geçmediyse sınır bugündür.
+ */
+export function lateBefore(tz: string, notifyTime: string, now: Date = new Date()): string {
+  const today = todayIn(tz, now)
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now)
+  return time >= (notifyTime || '00:00').slice(0, 5) ? addDays(today, 1) : today
+}
+
 // ---------- Tekrar hesabı ----------
 
 /** n. tekrarın (0'dan başlar) planlanan tarihi. */

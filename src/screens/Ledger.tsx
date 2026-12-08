@@ -11,7 +11,7 @@ import { EntryForm } from './EntryForm'
 import { RecurringList } from './RecurringList'
 
 export function Ledger({ kind }: { kind: Kind }) {
-  const { db, today, hidden, setHidden, commit } = useStore()
+  const { db, today, late, hidden, setHidden, commit } = useStore()
   const fx = useFx()
   const cats = useCategories(kind)
   const [month, setMonth] = useState(() => monthStart(today))
@@ -38,9 +38,9 @@ export function Ledger({ kind }: { kind: Kind }) {
   const open_ = (o: Occurrence) => o.status === 'unpaid' || o.status === 'partial'
   const sections: { key: string; title: string; cls: string; items: Occurrence[] }[] = [
     // Sıra: Geciken → Ödenen → Gelecek → Kredi kartından
-    { key: 'over', title: 'Geciken', cls: 'overdue', items: occs.filter((o) => open_(o) && o.date < today) },
+    { key: 'over', title: 'Geciken', cls: 'overdue', items: occs.filter((o) => open_(o) && o.date < late) },
     { key: 'paid', title: exp ? 'Ödenen' : 'Alınan', cls: 'paid', items: occs.filter((o) => o.status === 'paid') },
-    { key: 'next', title: 'Gelecek', cls: '', items: occs.filter((o) => open_(o) && o.date >= today) },
+    { key: 'next', title: 'Gelecek', cls: '', items: occs.filter((o) => open_(o) && o.date >= late) },
     { key: 'card', title: 'Kredi kartından', cls: '', items: occs.filter((o) => o.status === 'card') },
   ]
   const budget = occs.filter((o) => o.status !== 'card')
@@ -105,7 +105,7 @@ export function Ledger({ kind }: { kind: Kind }) {
                   <OccRow
                     key={o.key}
                     o={o}
-                    today={today}
+                    late={late}
                     color={catColor(cats, o.category_id)}
                     hidden={hidden}
                     approxTL={o.currency !== 'TRY' ? tl(o, o.amount) : null}
@@ -148,7 +148,7 @@ export function Ledger({ kind }: { kind: Kind }) {
 
 function OccRow({
   o,
-  today,
+  late,
   color,
   hidden,
   approxTL,
@@ -156,14 +156,14 @@ function OccRow({
   onToggle,
 }: {
   o: Occurrence
-  today: string
+  late: string
   color: string
   hidden: boolean
   approxTL: number | null
   onOpen: () => void
   onToggle: () => void
 }) {
-  const overdue = (o.status === 'unpaid' || o.status === 'partial') && o.date < today
+  const overdue = (o.status === 'unpaid' || o.status === 'partial') && o.date < late
   let cls: string = o.status
   let icon = <Minus />
   if (o.status === 'paid') icon = <Check strokeWidth={3} />
