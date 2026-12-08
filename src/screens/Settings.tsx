@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase'
 import { occurrencesBetween, type Category, type DB, type Kind } from '../shared/core'
 import { useStore } from '../store'
 import { Confirm, Page, Radio, Sheet, Switch } from '../ui'
+import { SecuritySection } from './Security'
 
 export function SettingsScreen() {
   const { db, setSettings, toast } = useStore()
@@ -200,6 +201,8 @@ export function SettingsScreen() {
           </span>
         </button>
       </div>
+
+      {supabase && <SecuritySection />}
 
       <div className="group-title">Hesap</div>
       <div className="list">

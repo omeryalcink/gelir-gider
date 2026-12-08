@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js'
 import { ChartColumn, PiggyBank, ReceiptText, Settings as Cog, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { needsSecondStep } from './lib/auth'
 import { refreshSubscription } from './lib/push'
 import { supabase } from './lib/supabase'
 import { Analysis } from './screens/Analysis'
@@ -23,16 +24,32 @@ const TABS: { key: Tab; label: string; icon: ReactNode }[] = [
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
+  const [needCode, setNeedCode] = useState<boolean | null>(null)
+  const [recovery, setRecovery] = useState(false)
 
   useEffect(() => {
     if (!supabase) return
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true)
+      setSession(s)
+    })
     return () => data.subscription.unsubscribe()
   }, [])
 
+  // İki adımlı doğrulama açıksa, kod girilmeden uygulama açılmaz.
+  const recheck = () => {
+    if (!supabase || !session) return setNeedCode(null)
+    void needsSecondStep().then(setNeedCode)
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(recheck, [session?.access_token])
+
   if (supabase && session === undefined) return null
   if (supabase && !session) return <Auth />
+  if (supabase && needCode === null) return null
+  if (needCode) return <Auth stage="code" onDone={recheck} />
+  if (recovery) return <Auth stage="recovery" onDone={() => setRecovery(false)} />
   return (
     <StoreProvider key={session?.user.id ?? 'local'}>
       <Shell />
