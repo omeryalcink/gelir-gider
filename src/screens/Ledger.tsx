@@ -1,13 +1,14 @@
-import { AlertCircle, Check, ChevronDown, Clock, CreditCard, Eye, EyeOff, Minus, Plus, Repeat, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { AlertCircle, Check, ChevronDown, Clock, CreditCard, Eye, EyeOff, ListOrdered, Minus, Plus, Repeat, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { togglePaid } from '../lib/ops'
 import { fmtDay, money } from '../lib/format'
 import { useFx } from '../lib/fx'
 import { addDays, buildIndexes, monthEnd, monthStart, occurrencesBetween, type Kind, type Occurrence } from '../shared/core'
 import { useStore } from '../store'
-import { catColor, MonthNav, useCategories } from '../ui'
+import { catColor, MonthNav, SyncNote, useCategories } from '../ui'
 import { Detail } from './Detail'
 import { EntryForm } from './EntryForm'
+import { RecurringList } from './RecurringList'
 
 export function Ledger({ kind }: { kind: Kind }) {
   const { db, today, hidden, setHidden, commit } = useStore()
@@ -15,6 +16,7 @@ export function Ledger({ kind }: { kind: Kind }) {
   const cats = useCategories(kind)
   const [month, setMonth] = useState(() => monthStart(today))
   const [adding, setAdding] = useState(false)
+  const [listOpen, setListOpen] = useState(false)
   const [open, setOpen] = useState<{ seriesId: string; due: string } | null>(null)
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const exp = kind === 'expense'
@@ -35,9 +37,10 @@ export function Ledger({ kind }: { kind: Kind }) {
   const tl = (o: Occurrence, v: number) => fx.toTRY(v, o.currency, o.date)
   const open_ = (o: Occurrence) => o.status === 'unpaid' || o.status === 'partial'
   const sections: { key: string; title: string; cls: string; items: Occurrence[] }[] = [
+    // Sıra: Geciken → Ödenen → Gelecek → Kredi kartından
     { key: 'over', title: 'Geciken', cls: 'overdue', items: occs.filter((o) => open_(o) && o.date < today) },
-    { key: 'next', title: exp ? 'Ödenecek' : 'Beklenen', cls: '', items: occs.filter((o) => open_(o) && o.date >= today) },
     { key: 'paid', title: exp ? 'Ödenen' : 'Alınan', cls: 'paid', items: occs.filter((o) => o.status === 'paid') },
+    { key: 'next', title: 'Gelecek', cls: '', items: occs.filter((o) => open_(o) && o.date >= today) },
     { key: 'card', title: 'Kredi kartından', cls: '', items: occs.filter((o) => o.status === 'card') },
   ]
   const budget = occs.filter((o) => o.status !== 'card')
@@ -46,16 +49,22 @@ export function Ledger({ kind }: { kind: Kind }) {
 
   return (
     <div className="screen">
-      <div className="topbar">
-        <h1>{exp ? 'Giderler' : 'Gelirler'}</h1>
-        <button className="icon-btn" onClick={() => setHidden(!hidden)} aria-label="Tutarları gizle">
-          {hidden ? <EyeOff /> : <Eye />}
-        </button>
-        <button className="icon-btn primary" onClick={() => setAdding(true)} aria-label="Ekle">
-          <Plus />
-        </button>
+      <div className="head">
+        <div className="topbar">
+          <h1>{exp ? 'Giderler' : 'Gelirler'}</h1>
+          <button className="icon-btn" onClick={() => setHidden(!hidden)} aria-label="Tutarları gizle">
+            {hidden ? <EyeOff /> : <Eye />}
+          </button>
+          <button className="icon-btn" onClick={() => setListOpen(true)} aria-label="Düzenli kayıtlarım">
+            <ListOrdered />
+          </button>
+          <button className="icon-btn primary" onClick={() => setAdding(true)} aria-label="Ekle">
+            <Plus />
+          </button>
+        </div>
+        <MonthNav month={month} setMonth={setMonth} />
+        <SyncNote />
       </div>
-      <MonthNav month={month} setMonth={setMonth} />
 
       {older.length > 0 && (
         <button className="banner" onClick={() => setMonth(monthStart(older[older.length - 1].date))}>
@@ -109,13 +118,13 @@ export function Ledger({ kind }: { kind: Kind }) {
         })}
 
       {occs.length > 0 && (
-        <div className="card totals">
+        <div className="totals">
           <div>
-            <div className="lbl">Toplam {exp ? 'gider' : 'gelir'}</div>
+            <div className="lbl">Toplam {exp ? 'Gider' : 'Gelir'}</div>
             <div className="val">{money(total, 'TRY', { hidden })}</div>
           </div>
           <div>
-            <div className="lbl">{exp ? 'Kalan ödeme' : 'Beklenen'}</div>
+            <div className="lbl">Kalan {exp ? 'Gider' : 'Gelir'}</div>
             <div className="val">{money(remaining, 'TRY', { hidden })}</div>
           </div>
         </div>
@@ -123,6 +132,16 @@ export function Ledger({ kind }: { kind: Kind }) {
 
       {adding && <EntryForm kind={kind} onClose={() => setAdding(false)} />}
       {open && <Detail seriesId={open.seriesId} due={open.due} onClose={() => setOpen(null)} />}
+      {listOpen && (
+        <RecurringList
+          kind={kind}
+          onClose={() => setListOpen(false)}
+          onOpen={(seriesId, due) => {
+            setListOpen(false)
+            setOpen({ seriesId, due })
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -155,11 +174,22 @@ function OccRow({
     icon = <X strokeWidth={3} />
   }
   const recurring = o.series.freq !== 'once'
+  // Durum değişince düğme kısa bir animasyon yapar (ilk çizimde yapmaz).
+  const prev = useRef(o.status)
+  const [pop, setPop] = useState(false)
+  useEffect(() => {
+    if (prev.current !== o.status) {
+      prev.current = o.status
+      setPop(true)
+      const t = setTimeout(() => setPop(false), 260)
+      return () => clearTimeout(t)
+    }
+  }, [o.status])
   return (
     <div className="row" onClick={onOpen} role="button">
       <span className="dot" style={{ background: color }} />
       <button
-        className={'status ' + cls}
+        className={'status ' + cls + (pop ? ' pop' : '')}
         onClick={(e) => {
           e.stopPropagation()
           if (o.status === 'card') onOpen()
@@ -172,7 +202,7 @@ function OccRow({
       <div className="main">
         <div className="name">{o.name}</div>
         <div className="sub">
-          {o.date === today ? 'Bugün' : fmtDay(o.date)}
+          {fmtDay(o.date)}
           {recurring && (
             <>
               <Repeat size={12} />

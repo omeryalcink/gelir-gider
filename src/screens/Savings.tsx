@@ -26,6 +26,7 @@ export function Savings() {
 
   return (
     <div className="screen">
+      <div className="head">
       <div className="topbar">
         <h1>Birikim</h1>
         <button className="icon-btn" onClick={() => setHidden(!hidden)} aria-label="Tutarları gizle">
@@ -34,6 +35,7 @@ export function Savings() {
         <button className="icon-btn primary" onClick={() => setForm('new')} aria-label="Ekle">
           <Plus />
         </button>
+      </div>
       </div>
 
       {byAsset.length === 0 ? (

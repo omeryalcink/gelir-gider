@@ -56,7 +56,7 @@ function buildMessage(items: Occurrence[], today: string, followUp: boolean) {
     const title = overdue
       ? `${exp ? 'Ödenmedi' : 'Gelmedi'}: ${o.name}`
       : `${followUp ? 'Hatırlatma: ' : ''}${o.name} ${exp ? 'ödeme' : 'gelir'} günü`
-    const body = `${amt(o)} · ${whenText(o, today)}. ${exp ? 'Ödediysen uygulamadan işaretle.' : 'Geldiyse uygulamadan işaretle.'}`
+    const body = `${amt(o)} · ${whenText(o, today)}`
     return { title, body }
   }
   const exp = items.filter((o) => o.kind === 'expense').length

@@ -1,25 +1,23 @@
-import { KeyRound, ShieldCheck, Wallet } from 'lucide-react'
+import { KeyRound, Wallet } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { changePassword, sendResetLink, trError, verifyCode } from '../lib/auth'
+import { changePassword, sendResetLink, trError } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 
 /**
  * Giriş ekranı. Aşamalar:
  * - in / up: e-posta + şifre ile giriş / kayıt
- * - code: iki adımlı doğrulama kodu (oturum açık ama kod bekleniyor)
  * - forgot: şifre sıfırlama bağlantısı iste
  * - recovery: sıfırlama bağlantısıyla gelindi, yeni şifre belirle
  */
-export type AuthStage = 'in' | 'up' | 'code' | 'forgot' | 'recovery'
+export type AuthStage = 'in' | 'up' | 'forgot' | 'recovery'
 
 export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: () => void }) {
   const [mode, setMode] = useState<AuthStage>('in')
-  // Kod ve yeni şifre aşamalarını uygulama belirler; diğerleri bu ekranın içinde değişir.
+  // Yeni şifre aşamasını uygulama belirler; diğerleri bu ekranın içinde değişir.
   const stage = forced ?? mode
   const [email, setEmail] = useState('')
   const [pass, setPass] = useState('')
   const [pass2, setPass2] = useState('')
-  const [code, setCode] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,7 +47,6 @@ export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: ()
       void run(async () => {
         const { error } = await supabase!.auth.signInWithPassword({ email: email.trim(), password: pass })
         if (error) throw error
-        // Kod gerekiyorsa uygulama bu ekranı "code" aşamasıyla yeniden gösterir.
       })
     else if (stage === 'up')
       void run(async () => {
@@ -63,11 +60,6 @@ export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: ()
           go('in')
           setInfo('Hesap oluşturuldu. E-postana gelen onay bağlantısına dokun, sonra buradan giriş yap.')
         }
-      })
-    else if (stage === 'code')
-      void run(async () => {
-        await verifyCode(code)
-        onDone?.()
       })
     else if (stage === 'forgot')
       void run(async () => {
@@ -87,21 +79,19 @@ export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: ()
   const title = {
     in: 'Gelir Gider',
     up: 'Hesap oluştur',
-    code: 'Doğrulama kodu',
     forgot: 'Şifremi unuttum',
     recovery: 'Yeni şifre',
   }[stage]
   const text = {
     in: 'Hesabına giriş yap. Tüm kayıtların bulutta, hangi telefondan girersen gir aynen gelir.',
     up: 'Yeni hesap oluştur. Kayıtların bu hesapta saklanır.',
-    code: 'iPhone Şifreler uygulamasındaki "Gelir Gider" kodunu yaz. Klavyenin üstünde öneri olarak da çıkar.',
     forgot: 'E-postanı yaz, şifre sıfırlama bağlantısı gönderelim.',
     recovery: 'Hesabın için yeni bir şifre belirle.',
   }[stage]
 
   return (
     <form className="auth" onSubmit={submit}>
-      <div className="logo">{stage === 'code' ? <ShieldCheck size={34} /> : stage === 'in' || stage === 'up' ? <Wallet size={34} /> : <KeyRound size={34} />}</div>
+      <div className="logo">{stage === 'in' || stage === 'up' ? <Wallet size={34} /> : <KeyRound size={34} />}</div>
       <h1>{title}</h1>
       <p>{text}</p>
 
@@ -123,26 +113,12 @@ export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: ()
       {stage === 'recovery' && (
         <input className="field" type="password" autoComplete="new-password" placeholder="Yeni şifre (tekrar)" value={pass2} onChange={(e) => setPass2(e.target.value)} required />
       )}
-      {stage === 'code' && (
-        <input
-          className="field"
-          style={{ fontSize: 26, letterSpacing: 8, textAlign: 'center' }}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          placeholder="••••••"
-          maxLength={6}
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-          autoFocus
-          required
-        />
-      )}
 
       {err && <div className="err">{err}</div>}
       {info && <div className="small-note" style={{ color: 'var(--green)' }}>{info}</div>}
 
-      <button className="btn primary block" disabled={busy || (stage === 'code' && code.length !== 6)}>
-        {busy ? '…' : { in: 'Giriş yap', up: 'Hesap oluştur', code: 'Doğrula', forgot: 'Bağlantı gönder', recovery: 'Şifreyi kaydet' }[stage]}
+      <button className="btn primary block" disabled={busy}>
+        {busy ? '…' : { in: 'Giriş yap', up: 'Hesap oluştur', forgot: 'Bağlantı gönder', recovery: 'Şifreyi kaydet' }[stage]}
       </button>
 
       {stage === 'in' && (
@@ -160,7 +136,7 @@ export function Auth({ stage: forced, onDone }: { stage?: AuthStage; onDone?: ()
           Girişe dön
         </button>
       )}
-      {(stage === 'code' || stage === 'recovery') && (
+      {stage === 'recovery' && (
         <button type="button" className="btn block outline" onClick={() => void supabase!.auth.signOut().then(() => location.reload())}>
           Vazgeç, çıkış yap
         </button>

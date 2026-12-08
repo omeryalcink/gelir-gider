@@ -951,3 +951,391 @@ textarea.field {
   line-height: 1.5;
   margin: 10px 4px;
 }
+
+/* =====================================================================
+   Ölçüler ve dokunma efektleri — örnek ekran görüntüsüne göre kompakt
+   ===================================================================== */
+:root {
+  --nav-h: 56px;
+  --radius: 16px;
+  --blue: #2a9df4;
+  --green: #4caf50;
+  --red: #f44336;
+}
+:root[data-theme='dark'] {
+  --bg: #13151a;
+  --card: #1a1d24;
+  --card-2: #262a33;
+  --red-bg: #2a1b1e;
+  --green-bg: #172320;
+}
+html,
+body,
+#root {
+  font-size: 15px;
+}
+
+/* Üstte sabit kalan başlık + ay seçici */
+.screen {
+  padding-top: 0;
+}
+.head {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: var(--bg);
+  margin: 0 -16px 12px;
+  padding: calc(var(--safe-t) + 10px) 16px 10px;
+}
+.topbar {
+  margin: 0 0 12px;
+  min-height: 36px;
+  gap: 8px;
+}
+.head .topbar:last-child {
+  margin-bottom: 0;
+}
+.topbar h1 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.icon-btn {
+  width: 34px;
+  height: 34px;
+}
+.icon-btn svg {
+  width: 19px;
+  height: 19px;
+}
+.icon-btn.primary {
+  width: 64px;
+  height: 34px;
+  border-radius: 17px;
+}
+
+/* Ay seçici: kutular sabit genişlikte, yazılar ortalı */
+.monthnav {
+  display: grid;
+  grid-template-columns: 70px 1fr 70px;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+}
+.monthnav button {
+  height: 34px;
+  border-radius: 17px;
+  padding: 0;
+  justify-content: center;
+  font-size: 13.5px;
+  letter-spacing: 0.3px;
+  position: relative;
+}
+.monthnav .side {
+  width: 70px;
+}
+.monthnav .cur {
+  width: 140px;
+  max-width: none;
+  justify-self: center;
+}
+.monthnav .cur .reset {
+  position: absolute;
+  left: 14px;
+  width: 15px;
+  height: 15px;
+}
+.monthnav svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Bölümler ve satırlar */
+.card {
+  margin-bottom: 12px;
+}
+.section-head {
+  padding: 10px 16px 8px;
+  margin: 0 0 4px;
+  border-bottom: 1px solid var(--line);
+  width: calc(100% - 32px) !important;
+  margin-left: 16px;
+  padding-left: 0;
+  padding-right: 0;
+}
+.section-head .lbl {
+  font-size: 12.5px;
+}
+.section-head .tot {
+  font-size: 15px;
+  font-weight: 600;
+}
+.section-head .chev {
+  width: 18px;
+  height: 18px;
+}
+.row {
+  gap: 12px;
+  padding: 7px 16px;
+  border-top: 0;
+}
+.row:last-child {
+  padding-bottom: 10px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+}
+.status {
+  width: 44px;
+  height: 32px;
+  border-radius: 16px;
+}
+.status svg {
+  width: 18px;
+  height: 18px;
+}
+.row .name {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+}
+.row .sub {
+  font-size: 12px;
+  margin-top: 1px;
+}
+.row .amt {
+  font-size: 15px;
+  font-weight: 600;
+}
+.row .amt small {
+  font-size: 11px;
+}
+
+/* Alttaki toplamlar: kutu yok, sade yazı */
+.totals {
+  padding: 6px 4px 4px;
+}
+.totals .lbl {
+  font-size: 14px;
+}
+.totals .val {
+  font-size: 17px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+.banner {
+  font-size: 13px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.empty {
+  padding: 40px 24px;
+  font-size: 14px;
+}
+
+/* Alt menü */
+.nav button {
+  font-size: 11px;
+  gap: 2px;
+}
+.nav button .pill {
+  width: 52px;
+  height: 28px;
+  border-radius: 14px;
+  transition: background-color 0.2s ease;
+}
+.nav svg {
+  width: 21px;
+  height: 21px;
+}
+
+/* Formlar ve listeler (iOS yakınlaştırmasın diye giriş alanları 16px) */
+.page-head {
+  min-height: 44px;
+}
+.page-head h2 {
+  font-size: 16.5px;
+}
+.save-btn {
+  padding: 8px 16px;
+  font-size: 15px;
+}
+.link-btn {
+  font-size: 15px;
+}
+.seg {
+  margin-bottom: 14px;
+}
+.seg button {
+  height: 36px;
+  font-size: 14px;
+}
+.hint {
+  font-size: 12.5px;
+}
+.group-title {
+  font-size: 12px;
+  margin: 16px 4px 6px;
+}
+.field {
+  height: 48px;
+  font-size: 16px;
+  border-radius: 14px;
+}
+.cur-select {
+  height: 48px;
+  width: 100px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+.cat-pick {
+  height: 48px;
+  font-size: 16px;
+  border-radius: 14px;
+}
+.item {
+  min-height: 50px;
+  padding: 7px 14px;
+  font-size: 15px;
+  gap: 12px;
+}
+.item .ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.item .ic svg {
+  width: 17px;
+  height: 17px;
+}
+.item .t small {
+  font-size: 12px;
+}
+.item select,
+.item input[type='date'],
+.item input[type='time'],
+.item input.mini {
+  font-size: 16px;
+  padding: 5px 9px;
+}
+.switch {
+  width: 48px;
+  height: 29px;
+}
+.switch::after {
+  width: 21px;
+  height: 21px;
+}
+.switch.on::after {
+  transform: translateX(19px);
+}
+.detail-head h3 {
+  font-size: 19px;
+}
+.big-amount {
+  font-size: 28px;
+}
+.chip {
+  font-size: 12.5px;
+  padding: 5px 9px;
+}
+.btn {
+  height: 44px;
+  font-size: 15px;
+}
+.dialog h3 {
+  font-size: 17px;
+}
+.dialog p,
+.choice {
+  font-size: 14.5px;
+}
+.kpis .val {
+  font-size: 15px;
+}
+.asset .qty {
+  font-size: 17px;
+}
+.auth h1 {
+  font-size: 26px;
+}
+
+/* ---------- Dokunma efektleri: kısa ve hafif ---------- */
+.status,
+.icon-btn,
+.monthnav button,
+.btn,
+.save-btn,
+.seg button,
+.cat-pick,
+.chip,
+.swatches button,
+.nav button .pill {
+  transition:
+    transform 0.12s ease,
+    filter 0.12s ease,
+    background-color 0.2s ease;
+}
+.status:active,
+.icon-btn:active,
+.monthnav button:active,
+.btn:active,
+.save-btn:active,
+.seg button:active,
+.cat-pick:active,
+.chip:active,
+.swatches button:active {
+  transform: scale(0.95);
+  filter: brightness(1.2);
+}
+.nav button:active .pill {
+  transform: scale(0.92);
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.row,
+.item,
+.choice,
+.menu button,
+.section-head {
+  transition: background-color 0.18s ease;
+}
+.row:active,
+.item:active,
+.choice:active,
+.menu button:active {
+  background: rgba(127, 127, 127, 0.1);
+  transition: none;
+}
+/* Ödendi/ödenmedi değişince düğme kısa bir "pıt" yapar */
+@keyframes pop {
+  0% {
+    transform: scale(0.82);
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.status.pop {
+  animation: pop 0.22s ease-out;
+}
+/* Sekme değişiminde içerik hafifçe belirir */
+@keyframes appear {
+  from {
+    opacity: 0.4;
+  }
+}
+.screen {
+  animation: appear 0.16s ease-out;
+}
+.offline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--amber);
+  margin-top: 8px;
+}

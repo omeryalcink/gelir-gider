@@ -5,7 +5,7 @@ import { fmtDate } from '../lib/format'
 import { disablePush, enablePush, getPushState, isIOS, testNotification, type PushState } from '../lib/push'
 import { supabase } from '../lib/supabase'
 import { occurrencesBetween, type Category, type DB, type Kind } from '../shared/core'
-import { useStore } from '../store'
+import { clearLocalCopies, useStore } from '../store'
 import { Confirm, Page, Radio, Sheet, Switch } from '../ui'
 import { SecuritySection } from './Security'
 
@@ -82,8 +82,10 @@ export function SettingsScreen() {
 
   return (
     <div className="screen">
+      <div className="head">
       <div className="topbar">
         <h1>Ayarlar</h1>
+      </div>
       </div>
 
       <div className="group-title">Bildirimler</div>
@@ -216,7 +218,10 @@ export function SettingsScreen() {
           </span>
         </div>
         {supabase && (
-          <button className="item" onClick={() => void supabase!.auth.signOut().then(() => location.reload())}>
+          <button className="item" onClick={() => {
+              clearLocalCopies()
+              void supabase!.auth.signOut().then(() => location.reload())
+            }}>
             <span className="ic" style={{ background: 'var(--red)' }}>
               <LogOut />
             </span>

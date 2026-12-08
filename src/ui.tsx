@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CloudOff, RotateCcw } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { addMonths, monthStart, type Category, type Kind } from './shared/core'
 import { fmtMonth, fmtMonthShort } from './lib/format'
@@ -102,14 +102,14 @@ export function MonthNav({ month, setMonth }: { month: string; setMonth: (m: str
   const next = addMonths(month, 1)
   return (
     <div className="monthnav">
-      <button onClick={() => setMonth(prev)}>
+      <button className="side" onClick={() => setMonth(prev)}>
         <ChevronLeft /> {fmtMonthShort(prev)}
       </button>
       <button className="cur" onClick={() => setMonth(cur)}>
-        {month !== cur && <RotateCcw size={16} style={{ marginRight: 6 }} />}
+        {month !== cur && <RotateCcw className="reset" />}
         {fmtMonth(month)}
       </button>
-      <button onClick={() => setMonth(next)}>
+      <button className="side" onClick={() => setMonth(next)}>
         {fmtMonthShort(next)} <ChevronRight />
       </button>
     </div>
@@ -175,5 +175,17 @@ export function CategoryPicker({ kind, value, onChange }: { kind: Kind; value: s
         </Sheet>
       )}
     </>
+  )
+}
+
+/** İnternet yokken bekleyen kayıtlar için küçük uyarı. */
+export function SyncNote() {
+  const { pending, offline } = useStore()
+  if (!offline) return null
+  return (
+    <div className="offline">
+      <CloudOff size={15} />
+      {pending > 0 ? `İnternet yok · ${pending} değişiklik bağlanınca kaydedilecek` : 'İnternet yok · son kaydedilen hâl gösteriliyor'}
+    </div>
   )
 }
