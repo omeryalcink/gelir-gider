@@ -104,3 +104,9 @@ begin
   end loop;
 end $$;
 alter table public.notification_log enable row level security;
+
+-- Uygulamanın (giriş yapmış kullanıcının) tablolara erişimi; satırları yukarıdaki kurallar süzer.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.categories, public.series, public.entries, public.payments,
+  public.savings, public.settings, public.push_subscriptions to authenticated;
+grant all on all tables in schema public to service_role;
