@@ -1,4 +1,4 @@
-// Hatırlatma gönderici. Veritabanındaki zamanlayıcı (pg_cron) bunu 15 dakikada bir çağırır.
+// Hatırlatma gönderici. Veritabanındaki zamanlayıcı (pg_cron) bunu 5 dakikada bir çağırır.
 // Her kullanıcı için: bildirim saati geldiyse ödenmemiş kalemleri telefonuna bildirir.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
@@ -47,27 +47,15 @@ function whenText(o: Occurrence, today: string): string {
   return `${late} gün gecikti`
 }
 
-function buildMessage(items: Occurrence[], today: string, followUp: boolean) {
-  const amt = (o: Occurrence) => money(o.status === 'partial' ? o.remaining : o.amount, o.currency)
-  if (items.length === 1) {
-    const o = items[0]
-    const exp = o.kind === 'expense'
-    const overdue = o.date < today
-    const title = overdue
-      ? `${exp ? 'Ödenmedi' : 'Gelmedi'}: ${o.name}`
-      : `${followUp ? 'Hatırlatma: ' : ''}${o.name} ${exp ? 'ödeme' : 'gelir'} günü`
-    const body = `${amt(o)} · ${whenText(o, today)}`
-    return { title, body }
-  }
-  const exp = items.filter((o) => o.kind === 'expense').length
-  const inc = items.length - exp
-  const parts = [exp ? `${exp} ödeme` : '', inc ? `${inc} gelir` : ''].filter(Boolean).join(', ')
-  const title = `${followUp ? 'Hatırlatma: ' : ''}${parts} bekliyor`
-  const body = items
-    .slice(0, 5)
-    .map((o) => `${o.name} ${amt(o)} (${whenText(o, today)})`)
-    .join('\n')
-  return { title, body: items.length > 5 ? body + `\n+${items.length - 5} kalem daha` : body }
+/** Her kalem kendi bildirimiyle gelir (aynı anda gelseler de ayrı ayrı görünür). */
+function buildMessage(o: Occurrence, today: string, followUp: boolean) {
+  const amt = money(o.status === 'partial' ? o.remaining : o.amount, o.currency)
+  const exp = o.kind === 'expense'
+  const overdue = o.date < today
+  const title = overdue
+    ? `${exp ? 'Ödenmedi' : 'Gelmedi'}: ${o.name}`
+    : `${followUp ? 'Hatırlatma: ' : ''}${o.name} ${exp ? 'ödeme' : 'gelir'} günü`
+  return { title, body: `${amt} · ${whenText(o, today)}` }
 }
 
 async function loadUserDb(userId: string): Promise<DB> {
@@ -138,17 +126,23 @@ Deno.serve(async (req) => {
         report.push({ userId, key, sent: 0 })
         continue
       }
-      const msg = buildMessage(items, today, !isFirst)
-      const payload = JSON.stringify({ ...msg, tag: `gg-${today}` })
       let sent = 0
-      for (const sub of list!) {
-        try {
-          await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 3600 })
-          sent++
-        } catch (e) {
-          const code = (e as { statusCode?: number }).statusCode
-          if (code === 404 || code === 410) await sb.from('push_subscriptions').delete().eq('id', sub.id)
-          else console.error('push hata', code, e)
+      const gone = new Set<string>()
+      for (const o of items) {
+        // Aynı kalemin yeni hatırlatması eskisinin yerine geçer (etiket kaleme özel).
+        const payload = JSON.stringify({ ...buildMessage(o, today, !isFirst), tag: `gg-${o.key}` })
+        for (const sub of list!) {
+          if (gone.has(sub.id)) continue
+          try {
+            await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 3600 })
+            sent++
+          } catch (e) {
+            const code = (e as { statusCode?: number }).statusCode
+            if (code === 404 || code === 410) {
+              gone.add(sub.id)
+              await sb.from('push_subscriptions').delete().eq('id', sub.id)
+            } else console.error('push hata', code, e)
+          }
         }
       }
       report.push({ userId, key, items: items.length, sent })
