@@ -1,6 +1,6 @@
 // Çekirdek mantık testleri: npx tsx scripts/test-core.ts
 import assert from 'node:assert/strict'
-import { addMonths, countDue, dueDates, endForCount, lateBefore, occurrencesBetween, DEFAULT_SETTINGS, type DB } from '../src/shared/core'
+import { overdueRemindToday, addMonths, countDue, dueDates, endForCount, lateBefore, occurrencesBetween, DEFAULT_SETTINGS, type DB } from '../src/shared/core'
 import { addSeries, applyMutation, deleteOccurrence, editOccurrence, togglePaid, type Changes } from '../src/lib/ops'
 
 ;(globalThis as any).crypto ??= (await import('node:crypto')).webcrypto
@@ -129,6 +129,18 @@ t('bildirim saati geçince bugünküler gecikir', () => {
   assert.equal(lateBefore(tz, '15:00', new Date('2026-12-08T11:59:00Z')), '2026-12-08') // 14:59: bugünkü henüz gelecek
   assert.equal(lateBefore(tz, '15:00', new Date('2026-12-08T12:00:00Z')), '2026-12-09') // 15:00: bugünkü gecikti
   assert.equal(lateBefore(tz, '09:30', new Date('2026-12-31T21:10:00Z')), '2027-01-01') // 00:10 yeni gün, saat gelmedi
+})
+
+t('gecikenler ayardaki gün aralığıyla hatırlatılır', () => {
+  const db = spotify(base())
+  const o = { ...occ(db, '2026-12')[0], date: '2026-12-10' }
+  const st = { ...DEFAULT_SETTINGS, overdue_expense_every: 3 }
+  assert.equal(overdueRemindToday(o, '2026-12-11', st), false)
+  assert.equal(overdueRemindToday(o, '2026-12-13', st), true)
+  assert.equal(overdueRemindToday(o, '2026-12-16', st), true)
+  assert.equal(overdueRemindToday(o, '2026-12-11', { ...st, overdue_expense_every: 1 }), true)
+  assert.equal(overdueRemindToday(o, '2026-12-11', { ...st, overdue_expense_every: 0 }), false)
+  assert.equal(overdueRemindToday({ ...o, kind: 'income' }, '2026-12-11', DEFAULT_SETTINGS), false)
 })
 
 console.log(`\n${ok} test geçti`)

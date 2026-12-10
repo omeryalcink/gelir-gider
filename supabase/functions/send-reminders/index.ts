@@ -2,7 +2,7 @@
 // Her kullanıcı için: bildirim saati geldiyse ödenmemiş kalemleri telefonuna bildirir.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
-import { addDays, DEFAULT_SETTINGS, pendingReminders, todayIn, type DB, type Occurrence, type Settings } from '../_shared/core.ts'
+import { addDays, DEFAULT_SETTINGS, overdueRemindToday, pendingReminders, todayIn, type DB, type Occurrence, type Settings } from '../_shared/core.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -35,28 +35,25 @@ function slots(s: Settings): number[] {
   return out
 }
 
-const SYM: Record<string, string> = { TRY: '₺', USD: '$', EUR: '€', GBP: '£' }
-const nf = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 })
-const money = (n: number, c: string) => (c === 'TRY' ? `${nf.format(n)}₺` : `${SYM[c] ?? c}${nf.format(n)}`)
-
 function whenText(o: Occurrence, today: string): string {
-  if (o.date === today) return 'bugün'
-  if (o.date === addDays(today, 1)) return 'yarın'
+  if (o.date === today) return 'Bugün'
+  if (o.date === addDays(today, 1)) return 'Yarın'
   if (o.date > today) return `${Math.round((Date.parse(o.date) - Date.parse(today)) / 86400000)} gün sonra`
   const late = Math.round((Date.parse(today) - Date.parse(o.date)) / 86400000)
   return `${late} gün gecikti`
 }
 
-/** Her kalem kendi bildirimiyle gelir (aynı anda gelseler de ayrı ayrı görünür). */
+/** Her kalem kendi bildirimiyle gelir. Tutar yazılmaz. */
 function buildMessage(o: Occurrence, today: string, followUp: boolean) {
-  const amt = money(o.status === 'partial' ? o.remaining : o.amount, o.currency)
   const exp = o.kind === 'expense'
   const overdue = o.date < today
   const title = overdue
     ? `${exp ? 'Ödenmedi' : 'Gelmedi'}: ${o.name}`
     : `${followUp ? 'Hatırlatma: ' : ''}${o.name} ${exp ? 'ödeme' : 'gelir'} günü`
-  return { title, body: `${amt} · ${whenText(o, today)}` }
+  return { title, body: whenText(o, today) }
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function loadUserDb(userId: string): Promise<DB> {
   const q = async (t: string) => {
@@ -89,14 +86,10 @@ async function loadUserDb(userId: string): Promise<DB> {
   }
 }
 
-Deno.serve(async (req) => {
-  if (CRON_SECRET && req.headers.get('x-cron-secret') !== CRON_SECRET) return new Response('yetkisiz', { status: 401 })
-  const url = new URL(req.url)
-  const force = url.searchParams.get('test') === '1'
+async function run(force: boolean): Promise<Record<string, unknown>[]> {
   const now = new Date()
-
   const { data: subs, error } = await sb.from('push_subscriptions').select('*')
-  if (error) return new Response(error.message, { status: 500 })
+  if (error) throw error
   const byUser = new Map<string, typeof subs>()
   for (const s of subs ?? []) byUser.set(s.user_id, [...(byUser.get(s.user_id) ?? []), s])
 
@@ -120,24 +113,32 @@ Deno.serve(async (req) => {
       }
       const { due, overdue } = pendingReminders(db, today)
       const isFirst = slot === all[0]
-      // Gecikenler günde bir kez (ilk saatte), bugünküler her tekrarda.
-      const items = [...(isFirst && s.overdue_daily ? overdue : []), ...due]
+      // Gecikenler yalnızca ilk saatte ve ayardaki gün aralığıyla; bugünküler her tekrarda.
+      const items = [...(isFirst ? overdue.filter((o) => overdueRemindToday(o, today, s)) : []), ...due]
       if (!items.length) {
         report.push({ userId, key, sent: 0 })
         continue
       }
       let sent = 0
       const gone = new Set<string>()
-      for (const o of items) {
+      const log: string[] = []
+      for (const [i, o] of items.entries()) {
+        // Art arda gelen bildirimleri iPhone bazen düşürüyor; aralarına biraz zaman koy.
+        if (i > 0) await sleep(2500)
         // Aynı kalemin yeni hatırlatması eskisinin yerine geçer (etiket kaleme özel).
         const payload = JSON.stringify({ ...buildMessage(o, today, !isFirst), tag: `gg-${o.key}` })
         for (const sub of list!) {
           if (gone.has(sub.id)) continue
           try {
-            await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, { TTL: 3600 })
+            const r = await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
+              TTL: 6 * 3600,
+              urgency: 'high',
+            })
             sent++
+            log.push(`${o.name} → ${r.statusCode}`)
           } catch (e) {
             const code = (e as { statusCode?: number }).statusCode
+            log.push(`${o.name} → hata ${code ?? String(e)}`)
             if (code === 404 || code === 410) {
               gone.add(sub.id)
               await sb.from('push_subscriptions').delete().eq('id', sub.id)
@@ -145,7 +146,8 @@ Deno.serve(async (req) => {
           }
         }
       }
-      report.push({ userId, key, items: items.length, sent })
+      if (!force) await sb.from('notification_log').update({ details: log }).eq('user_id', userId).eq('slot', key)
+      report.push({ userId, key, items: items.length, sent, log })
     } catch (e) {
       console.error('kullanıcı hata', userId, e)
       report.push({ userId, error: String(e) })
@@ -153,5 +155,24 @@ Deno.serve(async (req) => {
   }
   // Eski kayıtları temizle
   await sb.from('notification_log').delete().lt('sent_at', new Date(Date.now() - 7 * 86400000).toISOString())
-  return new Response(JSON.stringify({ ok: true, report }), { headers: { 'Content-Type': 'application/json' } })
+  return report
+}
+
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined
+
+Deno.serve(async (req) => {
+  if (CRON_SECRET && req.headers.get('x-cron-secret') !== CRON_SECRET) return new Response('yetkisiz', { status: 401 })
+  const url = new URL(req.url)
+  const force = url.searchParams.get('test') === '1'
+  // Zamanlayıcı 30 sn bekler; bildirimler aralıklı gittiği için iş arka planda sürer.
+  if (!force && typeof EdgeRuntime !== 'undefined') {
+    EdgeRuntime.waitUntil(run(false).catch((e) => console.error('çalıştırma hata', e)))
+    return new Response(JSON.stringify({ ok: true, started: true }), { headers: { 'Content-Type': 'application/json' } })
+  }
+  try {
+    const report = await run(force)
+    return new Response(JSON.stringify({ ok: true, report }), { headers: { 'Content-Type': 'application/json' } })
+  } catch (e) {
+    return new Response(String(e), { status: 500 })
+  }
 })

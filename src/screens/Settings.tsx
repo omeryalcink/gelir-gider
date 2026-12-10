@@ -10,6 +10,18 @@ import { clearLocalCopies, useStore } from '../store'
 import { Confirm, Page, Radio, Sheet, Switch } from '../ui'
 import { SecuritySection } from './Security'
 
+const LATE_OPTIONS = [
+  [1, 'Her gün'],
+  [2, '2 günde bir'],
+  [3, '3 günde bir'],
+  [7, 'Haftada bir'],
+  [0, 'Kapalı'],
+].map(([v, t]) => (
+  <option key={v} value={v}>
+    {t}
+  </option>
+))
+
 export function SettingsScreen() {
   const { db, setSettings, toast } = useStore()
   const s = db.settings
@@ -137,12 +149,22 @@ export function SettingsScreen() {
             </label>
           </>
         )}
-        <div className="item">
+        <label className="item">
           <span className="t">
-            Gecikenleri her gün hatırlat<small>Ödenmeyen kalemler için ertesi günler de bildirim gelir</small>
+            Ödenmeyen giderler<small>Günü geçince bildirim saatinde hatırlatılır</small>
           </span>
-          <Switch on={s.overdue_daily} onChange={(v) => setSettings({ overdue_daily: v })} />
-        </div>
+          <select value={s.overdue_expense_every} onChange={(e) => setSettings({ overdue_expense_every: Number(e.target.value) })}>
+            {LATE_OPTIONS}
+          </select>
+        </label>
+        <label className="item">
+          <span className="t">
+            Gelmeyen gelirler<small>Günü geçince bildirim saatinde hatırlatılır</small>
+          </span>
+          <select value={s.overdue_income_every} onChange={(e) => setSettings({ overdue_income_every: Number(e.target.value) })}>
+            {LATE_OPTIONS}
+          </select>
+        </label>
         {push === 'on' && (
           <button className="item" onClick={() => void testNotification()}>
             <span className="t" style={{ color: 'var(--primary-2)' }}>

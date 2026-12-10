@@ -73,7 +73,10 @@ export interface Settings {
   repeat_enabled: boolean
   repeat_hours: number
   repeat_until: string
-  overdue_daily: boolean
+  /** Günü geçen giderler kaç günde bir hatırlatılsın (0: hiç). */
+  overdue_expense_every: number
+  /** Günü geçen gelirler kaç günde bir hatırlatılsın (0: hiç). */
+  overdue_income_every: number
   timezone: string
   theme: 'system' | 'dark' | 'light'
 }
@@ -85,7 +88,8 @@ export const DEFAULT_SETTINGS: Settings = {
   repeat_enabled: true,
   repeat_hours: 2,
   repeat_until: '21:00',
-  overdue_daily: true,
+  overdue_expense_every: 1,
+  overdue_income_every: 3,
   timezone: 'Europe/Istanbul',
   theme: 'system',
 }
@@ -354,6 +358,14 @@ export function findOccurrence(db: Pick<DB, 'series' | 'entries' | 'payments'>, 
  * Bildirim gönderilmesi gereken ödenmemiş kalemler:
  * gerçekleşme tarihi bugün (+ önceden haber günü) veya geçmiş olanlar.
  */
+/** Günü geçmiş kalem bugün hatırlatılsın mı? (her N günde bir; 0 ise hiç) */
+export function overdueRemindToday(o: Occurrence, today: string, s: Settings): boolean {
+  const every = o.kind === 'expense' ? s.overdue_expense_every : s.overdue_income_every
+  if (!every || every < 1) return false
+  const late = Math.round((Date.parse(today) - Date.parse(o.date)) / 86400000)
+  return late >= 1 && late % every === 0
+}
+
 export function pendingReminders(db: DB, today: string): { due: Occurrence[]; overdue: Occurrence[] } {
   const horizon = addDays(today, Math.max(0, db.settings.days_before))
   const list = occurrencesBetween(db, addDays(today, -365), horizon).filter(
