@@ -1,8 +1,7 @@
-import type { Session } from '@supabase/supabase-js'
 import { ChartColumn, PiggyBank, ReceiptText, Settings as Cog, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { refreshSubscription } from './lib/push'
-import { supabase } from './lib/supabase'
+import { storedUserId, supabase } from './lib/supabase'
 import { Analysis } from './screens/Analysis'
 import { Auth } from './screens/Auth'
 import { Ledger } from './screens/Ledger'
@@ -22,24 +21,24 @@ const TABS: { key: Tab; label: string; icon: ReactNode }[] = [
 ]
 
 export default function App() {
-  const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null)
+  // Telefonda kayıtlı oturum varsa beklemeden açılır; oturum arkada yenilenir.
+  const [userId, setUserId] = useState<string | null>(storedUserId)
   const [recovery, setRecovery] = useState(false)
 
   useEffect(() => {
     if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => setSession(data.session))
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'PASSWORD_RECOVERY') setRecovery(true)
-      setSession(s)
+      // İnternet yokken oturum yenilenemez ve boş gelir; gerçekten çıkış yapılmadıysa kayıtlı kullanıcıyla devam et.
+      setUserId(s?.user.id ?? (event === 'SIGNED_OUT' ? null : storedUserId()))
     })
     return () => data.subscription.unsubscribe()
   }, [])
 
-  if (supabase && session === undefined) return null
-  if (supabase && !session) return <Auth />
+  if (supabase && !userId) return <Auth />
   if (recovery) return <Auth stage="recovery" onDone={() => setRecovery(false)} />
   return (
-    <StoreProvider key={session?.user.id ?? 'local'} user={session?.user.id ?? 'local'}>
+    <StoreProvider key={userId ?? 'local'} user={userId ?? 'local'}>
       <Shell />
     </StoreProvider>
   )

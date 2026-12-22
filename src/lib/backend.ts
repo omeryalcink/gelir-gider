@@ -58,6 +58,28 @@ function clean(t: Table, r: Record<string, unknown>): Row {
   return out as unknown as Row
 }
 
+/**
+ * Geçerli oturumun kullanıcısı. Oturum yenilenemediyse (internet yok) hata verir;
+ * yoksa istek kimliksiz gider ve sunucu "hiç kayıt yok" diye cevap verebilirdi.
+ */
+async function requireUser(): Promise<string> {
+  const { data, error } = await supabase!.auth.getSession()
+  if (error) throw error
+  if (!data.session) throw new Error('Oturum yenilenemedi, bağlantı bekleniyor')
+  return data.session.user.id
+}
+
+/**
+ * Sunucu bu işlemi kesin olarak reddetti mi? (geçersiz veri, kural ihlali…)
+ * Bağlantı kopması, zaman aşımı, sunucu arızası ve oturum yenilenmesi ret değildir; bunlarda işlem bekletilip tekrar denenir.
+ */
+export function isRejected(e: unknown): boolean {
+  const { code, message } = (typeof e === 'object' && e ? e : {}) as { code?: unknown; message?: unknown }
+  if (typeof code !== 'string' || !/^([0-9A-Z]{5}|PGRST\d+)$/.test(code)) return false
+  if (code === '42501' && /permission denied/i.test(String(message))) return false
+  return !/^(08|40|53|54|55|57|58|XX|PGRST0|PGRST3)/.test(code)
+}
+
 async function selectAll(t: Table): Promise<Row[]> {
   const sb = supabase!
   const rows: Row[] = []
@@ -75,6 +97,7 @@ export const cloudBackend: Backend = {
   mode: 'cloud',
   async load() {
     const sb = supabase!
+    await requireUser()
     const [lists, settings] = await Promise.all([
       Promise.all(TABLES.map(selectAll)),
       sb.from('settings').select('data').maybeSingle(),
@@ -87,10 +110,12 @@ export const cloudBackend: Backend = {
   },
   async apply(m) {
     const sb = supabase!
+    await requireUser()
     for (const t of REMOVE_ORDER) {
-      const ids = m.remove[t]
-      if (ids?.length) {
-        const { error } = await sb.from(t).delete().in('id', ids)
+      const ids = m.remove[t] ?? []
+      // Kimlikler adres satırında gider; çok uzun olmasın diye parça parça.
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error } = await sb.from(t).delete().in('id', ids.slice(i, i + 100))
         if (error) throw error
       }
     }
@@ -104,9 +129,8 @@ export const cloudBackend: Backend = {
   },
   async saveSettings(s) {
     const sb = supabase!
-    const { data: u } = await sb.auth.getUser()
-    if (!u.user) throw new Error('Oturum yok')
-    const { error } = await sb.from('settings').upsert({ user_id: u.user.id, data: s }, { onConflict: 'user_id' })
+    const user_id = await requireUser()
+    const { error } = await sb.from('settings').upsert({ user_id, data: s }, { onConflict: 'user_id' })
     if (error) throw error
   },
 }

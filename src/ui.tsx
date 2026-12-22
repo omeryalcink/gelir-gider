@@ -182,10 +182,11 @@ export function CategoryPicker({ kind, value, onChange }: { kind: Kind; value: s
 export function SyncNote() {
   const { pending, offline } = useStore()
   if (!offline) return null
+  const why = navigator.onLine ? 'Buluta ulaşılamıyor' : 'İnternet yok'
   return (
     <div className="offline">
       <CloudOff size={15} />
-      {pending > 0 ? `İnternet yok · ${pending} değişiklik bağlanınca kaydedilecek` : 'İnternet yok · son kaydedilen hâl gösteriliyor'}
+      {pending > 0 ? `${why} · ${pending} değişiklik bağlanınca kaydedilecek` : why + ' · son kaydedilen hâl gösteriliyor'}
     </div>
   )
 }

@@ -1,8 +1,8 @@
 import { Bell, Calendar, CreditCard, Hash, Repeat, StickyNote, Timer, Zap, CalendarClock } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { addSeries, type Changes } from '../lib/ops'
+import { useState } from 'react'
+import { addSeries, chainLast, shiftStart, type Changes } from '../lib/ops'
 import { amountInput, CURRENCIES, parseAmount } from '../lib/format'
-import { countDue, endForCount, type Currency, type Freq, type Kind, type Occurrence } from '../shared/core'
+import { buildIndexes, countDue, endForCount, type Currency, type Freq, type Kind, type Occurrence } from '../shared/core'
 import { useStore } from '../store'
 import { CategoryPicker, Page, Switch, useCategories } from '../ui'
 
@@ -33,10 +33,8 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
   const cats = useCategories(kind)
   const editing = !!occ
   const s = occ?.series
-  const chainStart = useMemo(() => {
-    if (!s) return null
-    return db.series.filter((x) => x.chain_id === s.chain_id).reduce((a, x) => (x.start_date < a ? x.start_date : a), s.start_date)
-  }, [db.series, s])
+  // Zam gibi değişikliklerde ödeme parçalara bölünür; bitiş tarihi ve taksit sayısı son parçaya göre hesaplanır.
+  const last = s ? chainLast(db, s) : null
 
   const [mode, setMode] = useState<'now' | 'plan'>(editing ? 'plan' : 'plan')
   const [name, setName] = useState(occ?.name ?? '')
@@ -44,24 +42,51 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
   const [currency, setCurrency] = useState<Currency>(occ?.currency ?? 'TRY')
   const [date, setDate] = useState(occ?.date ?? today)
   const [rep, setRep] = useState(s ? repeatKey(s.freq, s.interval) : 'm1')
-  const [finite, setFinite] = useState(!!s?.end_date)
-  const [endDate, setEndDate] = useState(s?.end_date ?? '')
+  const [finite, setFinite] = useState(!!last?.end_date)
+  const [endDate, setEndDate] = useState(last?.end_date ?? '')
+  /** Taksit kutusuna yazılırken geçici metin (kutu boşaltılabilsin). */
+  const [countStr, setCountStr] = useState<string | null>(null)
   const [card, setCard] = useState(s?.card_paid ?? false)
   const [notify, setNotify] = useState(s?.notify ?? true)
   const [category, setCategory] = useState<string | null>(
-    occ?.category_id ?? cats.find((c) => c.name === 'Diğer')?.id ?? cats[0]?.id ?? null,
+    occ ? occ.category_id : (cats.find((c) => c.name === 'Diğer')?.id ?? cats[0]?.id ?? null),
   )
   const [note, setNote] = useState(s?.note ?? '')
 
   const r = REPEATS.find((x) => x.key === rep)!
   const isOnce = mode === 'now' || r.freq === 'once'
-  const countBase = { start_date: chainStart ?? date, freq: r.freq, interval: r.interval }
-  const count = finite && endDate && !isOnce ? countDue({ ...countBase, end_date: endDate }) : null
+  const repeatChanged = !!s && (r.freq !== s.freq || r.interval !== s.interval)
+  /** Taksit sayısının sayılacağı başlangıç ve ondan önceki taksit adedi. */
+  const baseFor = (d: string, rr = r) => {
+    if (occ && s && last && !repeatChanged) {
+      const from = d === occ.date ? occ.due : d
+      return { start_date: shiftStart(s.freq, last.start_date, occ.due, from).start, freq: rr.freq, interval: rr.interval, before: buildIndexes(db).chainOffset.get(last.id) ?? 0 }
+    }
+    return { start_date: d, freq: rr.freq, interval: rr.interval, before: occ ? occ.index - 1 : 0 }
+  }
+  const countOf = (d: string, rr = r) => {
+    if (!finite || !endDate || rr.freq === 'once') return null
+    // Düzenlemede bitişe dokunulmadıysa taksit sayısı aynı kalır (gün değişse bile).
+    if (occ && !repeatChanged && endDate === last?.end_date) return occ.total
+    const b = baseFor(d, rr)
+    return b.before + (countDue({ ...b, end_date: endDate }) ?? 0)
+  }
+  const count = isOnce ? null : countOf(date)
   const amount = parseAmount(amountStr)
-  const valid = name.trim().length > 0 && amount > 0 && !!date && (!finite || isOnce || (!!endDate && endDate >= date))
+  // Düzenlerken 0 girilebilir: her ay tutarı değişen kart ekstresi gibi kayıtlar 0 ile bekler.
+  const valid = name.trim().length > 0 && (editing ? amount >= 0 : amount > 0) && !!date && (!finite || isOnce || (!!endDate && endDate >= date))
 
   const setCount = (n: number) => {
-    if (n >= 1) setEndDate(endForCount(countBase, n))
+    const b = baseFor(date)
+    if (n > b.before) setEndDate(endForCount(b, n - b.before))
+  }
+  /** Yeni kayıtta ilk tarih ya da tekrar değişince taksit sayısı aynı kalır, bitiş tarihi ona göre kayar. */
+  const change = (d: string, key: string) => {
+    const rr = REPEATS.find((x) => x.key === key)!
+    const n = countOf(date)
+    setDate(d)
+    setRep(key)
+    if (!editing && n && rr.freq !== 'once') setEndDate(endForCount({ start_date: d, freq: rr.freq, interval: rr.interval }, n))
   }
 
   const save = () => {
@@ -167,7 +192,7 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
               <Repeat />
             </span>
             <span className="t">Tekrar</span>
-            <select value={rep} onChange={(e) => setRep(e.target.value)}>
+            <select value={rep} onChange={(e) => change(date, e.target.value)}>
               {REPEATS.map((x) => (
                 <option key={x.key} value={x.key}>
                   {x.label}
@@ -184,7 +209,7 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
             {editing ? 'Bu kaydın tarihi' : mode === 'now' || isOnce ? 'Tarih' : 'İlk tarih'}
             {!editing && !isOnce && <small>Sonraki tekrarlar bu günden itibaren hesaplanır</small>}
           </span>
-          <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          <input type="date" value={date} onChange={(e) => e.target.value && change(e.target.value, rep)} />
         </label>
         {!isOnce && (
           <div className="item">
@@ -198,7 +223,8 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
               on={finite}
               onChange={(v) => {
                 setFinite(v)
-                if (v && !endDate) setEndDate(endForCount(countBase, 12))
+                const b = baseFor(date)
+                if (v && !endDate) setEndDate(endForCount(b, Math.max(1, 12 - b.before)))
               }}
             />
           </div>
@@ -222,8 +248,13 @@ export function EntryForm({ kind, occ, onClose, onEdit }: Props) {
               <input
                 className="mini"
                 inputMode="numeric"
-                value={count ?? ''}
-                onChange={(e) => setCount(parseInt(e.target.value || '0', 10))}
+                value={countStr ?? count ?? ''}
+                onChange={(e) => {
+                  const t = e.target.value.replace(/\D/g, '').slice(0, 3)
+                  setCountStr(t)
+                  setCount(parseInt(t || '0', 10))
+                }}
+                onBlur={() => setCountStr(null)}
               />
             </div>
           </>

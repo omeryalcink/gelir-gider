@@ -25,4 +25,4 @@ Supabase yoksa uygulama "yerel mod"da çalışır ve veriler yalnızca o cihazda
 | `src/lib/ops.ts` | Ekleme, ödeme, "sadece bu / bu ve sonrakiler / tümü" düzenleme ve silme |
 | `src/lib/backend.ts` | Supabase ya da yerel depolama |
 | `src/lib/fx.ts` | Döviz ve gram altın kurları |
-| `supabase/functions/send-reminders` | 15 dakikada bir çalışan bildirim gönderici |
+| `supabase/functions/send-reminders` | 5 dakikada bir çalışan bildirim gönderici |

@@ -1,7 +1,7 @@
 // Döviz ve altın kurları (ücretsiz, anahtarsız: fawazahmed0/currency-api).
 // Her kur "1 birim kaç TL" olarak tutulur. Altın için gram fiyatı (24 ayar, ons/31,1035).
 import { useEffect, useReducer } from 'react'
-import type { Asset, Currency } from '../shared/core'
+import { diffDays, type Asset, type Currency } from '../shared/core'
 
 export interface Rates {
   date: string
@@ -16,9 +16,17 @@ const LS_KEY = 'gg-fx-v1'
 const LATEST_TTL = 3 * 60 * 60 * 1000
 
 type CacheEntry = Rates & { fetchedAt: number }
+/** Bu kur gerçekten istenen güne mi ait? Kaynakta Mart 2024 öncesi yok; o günler için en yakın diye bugünkü kur gelir. */
+export function isRateFor(r: Rates | null, date: string): boolean {
+  return !!r && (keyFor(date) === 'latest' || Math.abs(diffDays(r.date, date)) <= 5)
+}
+
+/** Günü tutmayan (yedek olarak alınmış) kurlar kalıcı saklanmaz, sonraki açılışta yeniden denenir. */
+const keep = (c: Record<string, CacheEntry>) => Object.fromEntries(Object.entries(c).filter(([k, r]) => k === 'latest' || isRateFor(r, k)))
+
 const cache: Record<string, CacheEntry> = (() => {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY) || '{}')
+    return keep(JSON.parse(localStorage.getItem(LS_KEY) || '{}'))
   } catch {
     return {}
   }
@@ -28,7 +36,7 @@ const listeners = new Set<() => void>()
 
 function save() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify(cache))
+    localStorage.setItem(LS_KEY, JSON.stringify(keep(cache)))
   } catch {
     /* dolu olabilir, önemli değil */
   }

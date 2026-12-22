@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { backend } from './lib/backend'
-import { applyMutation, DEFAULT_CATEGORIES, emptyMutation, uid, type Mutation } from './lib/ops'
+import { backend, isRejected } from './lib/backend'
+import { applyMutation, DEFAULT_CATEGORIES, emptyMutation, restoreMutations, uid, type Mutation } from './lib/ops'
 import { DEFAULT_SETTINGS, lateBefore, todayIn, type DB, type Settings } from './shared/core'
 
 interface StoreValue {
@@ -14,6 +14,8 @@ interface StoreValue {
   setSettings: (patch: Partial<Settings>) => void
   replaceAll: (db: DB) => Promise<void>
   reload: () => void
+  /** Bekleyenleri hemen göndermeyi dener; gönderilemeyen sayısını döner. */
+  flushNow: () => Promise<number>
   hidden: boolean
   setHidden: (v: boolean) => void
   toast: (msg: string) => void
@@ -47,7 +49,7 @@ function writeQueue(user: string, items: QueueItem[]) {
 function readCache(user: string): DB | null {
   try {
     const j = JSON.parse(localStorage.getItem(C_KEY) || 'null')
-    return j && j.user === user ? j.db : null
+    return j && j.user === user && j.db ? { ...EMPTY, ...j.db, settings: { ...DEFAULT_SETTINGS, ...j.db.settings } } : null
   } catch {
     return null
   }
@@ -64,12 +66,6 @@ export function clearLocalCopies() {
   localStorage.removeItem(C_KEY)
 }
 
-function isNetworkError(e: unknown): boolean {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return true
-  const m = e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e)
-  return /fetch|network|load failed|timed? ?out|offline|connection/i.test(m)
-}
-
 function applyQueue(db: DB, items: QueueItem[]): DB {
   let out = db
   for (const it of items) out = it.t === 'm' ? applyMutation(out, it.m) : { ...out, settings: it.s }
@@ -77,9 +73,15 @@ function applyQueue(db: DB, items: QueueItem[]): DB {
 }
 
 export function StoreProvider({ children, user = 'local' }: { children: ReactNode; user?: string }) {
-  const [db, setDb] = useState<DB>(EMPTY)
+  const cloud = backend.mode === 'cloud'
+  // Telefondaki son kopya varsa uygulama beklemeden onunla açılır, güncel veri arkadan gelir.
+  const [boot] = useState<DB | null>(() => {
+    const cached = cloud ? readCache(user) : null
+    return cached && applyQueue(cached, readQueue(user))
+  })
+  const [db, setDb] = useState<DB>(boot ?? EMPTY)
   const dbRef = useRef(db)
-  const [status, setStatus] = useState<StoreValue['status']>('loading')
+  const [status, setStatus] = useState<StoreValue['status']>(boot ? 'ready' : 'loading')
   const [error, setError] = useState<string | null>(null)
   const [hidden, setHiddenState] = useState(() => localStorage.getItem('gg-hidden') === '1')
   const [toastMsg, setToastMsg] = useState<string | null>(null)
@@ -90,7 +92,14 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
   const toastTimer = useRef<number | undefined>(undefined)
   const flushing = useRef<Promise<void> | null>(null)
   const retryTimer = useRef<number | undefined>(undefined)
-  const cloud = backend.mode === 'cloud'
+  /** Sürmekte olan yüklemeler: bu sırada yapılan değişiklikler burada birikir ki gelen eski veri onları silmesin. */
+  const loads = useRef(new Set<QueueItem[]>())
+  const loadSeq = useRef(0)
+  const loadRef = useRef<() => Promise<void>>(async () => {})
+  const retryLater = useCallback(() => {
+    window.clearTimeout(retryTimer.current)
+    retryTimer.current = window.setTimeout(() => void loadRef.current(), 20_000)
+  }, [])
 
   const toast = useCallback((msg: string) => {
     setToastMsg(msg)
@@ -111,6 +120,8 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
   const flush = useCallback((): Promise<void> => {
     if (flushing.current) return flushing.current
     const run = async () => {
+      // Aşağıdaki "flushing.current = run()" ataması önce yapılsın; yoksa kuyruk boşken kilit takılı kalır ve bir daha gönderilmez.
+      await Promise.resolve()
       let needReload = false
       for (;;) {
         const items = readQueue(user)
@@ -121,76 +132,89 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
           else await backend.saveSettings(it.s, dbRef.current)
           setOffline(false)
         } catch (e) {
-          if (isNetworkError(e)) {
+          if (!isRejected(e)) {
             setOffline(true)
-            window.clearTimeout(retryTimer.current)
-            retryTimer.current = window.setTimeout(() => void flush(), 20000)
+            retryLater()
             break
           }
           // Sunucu kabul etmedi: bu işlemi bırak, gerçek veriyi yeniden yükle.
           console.error(e)
           toast('Bir değişiklik kaydedilemedi, son hâli yüklendi.')
           needReload = true
+          for (const l of loads.current) if (l.some((x) => x.id === it.id)) l.splice(0, l.length, ...l.filter((x) => x.id !== it.id))
         }
         const rest = readQueue(user).filter((x) => x.id !== it.id)
         writeQueue(user, rest)
         setPending(rest.length)
       }
       flushing.current = null
-      if (needReload) void load()
+      if (needReload) void loadRef.current()
     }
     flushing.current = run()
     return flushing.current
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, toast])
+  }, [user, toast, retryLater])
 
   const enqueue = useCallback(
     (it: QueueItem) => {
       const items = [...readQueue(user), it]
       writeQueue(user, items)
       setPending(items.length)
+      for (const l of loads.current) l.push(it)
       void flush()
     },
     [user, flush],
   )
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setStatus((s) => (s === 'ready' ? s : 'loading'))
     // Önce bekleyenleri gönder ki yeniden yükleme onları ezmesin.
     if (readQueue(user).length && navigator.onLine) await flush()
+    // Yükleme sürerken yapılan işlemler de buraya eklenir (bkz. enqueue).
+    const during = readQueue(user)
+    loads.current.add(during)
     try {
+      if (cloud && !navigator.onLine) throw new Error('İnternet yok')
       let loaded = await backend.load()
-      if (loaded.categories.length === 0 && readQueue(user).length === 0) {
+      // Bu sırada daha yeni bir yükleme başladıysa sonucu o belirler.
+      if (seq !== loadSeq.current) return
+      if (loaded.categories.length === 0 && during.length === 0) {
         // İlk açılış: varsayılan kategorileri oluştur.
         const m = emptyMutation()
         m.upsert.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c, id: uid() }))
         loaded = applyMutation(loaded, m)
         await backend.apply(m, loaded)
       }
-      // Hâlâ gönderilemeyen işlemler varsa ekranda görünmeye devam etsin.
-      const next = applyQueue(loaded, readQueue(user))
+      // Gönderilemeyen ya da yükleme sırasında yapılan işlemler ekranda görünmeye devam etsin.
+      const next = applyQueue(loaded, during)
       set(next)
       setToday(todayIn(next.settings.timezone))
       setLate(lateBefore(next.settings.timezone, next.settings.notify_time))
       setStatus('ready')
       setError(null)
-      setOffline(false)
+      const waiting = readQueue(user).length > 0
+      setOffline(waiting && !flushing.current)
+      if (waiting) void flush()
     } catch (e) {
+      if (seq !== loadSeq.current) return
       console.error(e)
-      const cached = cloud ? readCache(user) : null
-      if (cached && isNetworkError(e)) {
-        // İnternet yok: telefondaki son kopyayla aç.
-        set(applyQueue(cached, []))
-        setToday(todayIn(cached.settings.timezone))
-        setLate(lateBefore(cached.settings.timezone, cached.settings.notify_time))
+      if (cloud && readCache(user)) {
+        // Buluta ulaşılamadı: ekrandaki (telefondaki) son kopyayla devam, birazdan tekrar dene.
         setStatus('ready')
         setOffline(true)
+        retryLater()
       } else {
-        setError(e instanceof Error ? e.message : String(e))
+        setError(e instanceof Error ? e.message : String((e as { message?: unknown })?.message ?? e))
         setStatus('error')
       }
+    } finally {
+      loads.current.delete(during)
     }
-  }, [user, flush, set, cloud])
+  }, [user, flush, set, cloud, retryLater])
+
+  useEffect(() => {
+    loadRef.current = load
+  }, [load])
 
   useEffect(() => {
     void load()
@@ -202,16 +226,16 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
       }
     }
     const onOnline = () => {
-      setOffline(false)
-      void flush()
+      if (cloud) void load()
     }
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('online', onOnline)
     return () => {
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('online', onOnline)
+      window.clearTimeout(retryTimer.current)
     }
-  }, [load, flush, cloud])
+  }, [load, cloud])
 
   // Uygulama açıkken bildirim saati veya gece yarısı geçerse bugünküler kendiliğinden "Geciken"e geçsin.
   const { timezone, notify_time } = db.settings
@@ -242,36 +266,33 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
     [set, enqueue],
   )
 
-  /** Yedekten geri yükleme: mevcut her şeyi silip yedeği yazar (internet gerekir). */
+  /** Yedekten geri yükleme: yedeği yazar, sonra yedekte olmayanları siler (internet gerekir). */
   const replaceAll = useCallback(
     async (incoming: DB) => {
       await flush()
+      if (readQueue(user).length) throw new Error('önce internete bağlan')
       const cur = dbRef.current
-      const m = emptyMutation()
-      m.remove = {
-        payments: cur.payments.map((x) => x.id),
-        entries: cur.entries.map((x) => x.id),
-        savings: cur.savings.map((x) => x.id),
-        series: cur.series.map((x) => x.id),
-        categories: cur.categories.map((x) => x.id),
+      const { add, clean } = restoreMutations(cur, incoming)
+      const merged = applyMutation(cur, add)
+      const next = { ...applyMutation(merged, clean), settings: { ...DEFAULT_SETTINGS, ...incoming.settings } }
+      try {
+        await backend.apply(add, merged)
+        await backend.apply(clean, next)
+        await backend.saveSettings(next.settings, next)
+        loadSeq.current++ // Bu sırada başlamış bir yükleme eski veriyi geri getirmesin.
+        set(next)
+      } catch (e) {
+        void loadRef.current() // Yarıda kaldıysa ekranda buluttaki gerçek hâl görünsün.
+        throw e
       }
-      const cleared = applyMutation(cur, m)
-      await backend.apply(m, cleared)
-      const add = emptyMutation()
-      add.upsert = {
-        categories: incoming.categories,
-        series: incoming.series,
-        entries: incoming.entries,
-        payments: incoming.payments,
-        savings: incoming.savings ?? [],
-      }
-      const next = { ...applyMutation(cleared, add), settings: { ...DEFAULT_SETTINGS, ...incoming.settings } }
-      await backend.apply(add, next)
-      await backend.saveSettings(next.settings, next)
-      set(next)
     },
-    [flush, set],
+    [flush, set, user],
   )
+
+  const flushNow = useCallback(async () => {
+    await flush()
+    return readQueue(user).length
+  }, [flush, user])
 
   const setHidden = (v: boolean) => {
     localStorage.setItem('gg-hidden', v ? '1' : '0')
@@ -279,8 +300,8 @@ export function StoreProvider({ children, user = 'local' }: { children: ReactNod
   }
 
   const value = useMemo<StoreValue>(
-    () => ({ db, status, error, today, late, commit, setSettings, replaceAll, reload: load, hidden, setHidden, toast, toastMsg, pending, offline }),
-    [db, status, error, today, late, commit, setSettings, replaceAll, load, hidden, toast, toastMsg, pending, offline],
+    () => ({ db, status, error, today, late, commit, setSettings, replaceAll, reload: load, flushNow, hidden, setHidden, toast, toastMsg, pending, offline }),
+    [db, status, error, today, late, commit, setSettings, replaceAll, load, flushNow, hidden, toast, toastMsg, pending, offline],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

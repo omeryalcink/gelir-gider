@@ -1,6 +1,6 @@
 import { Bell, BellOff, Calendar, Check, CreditCard, EllipsisVertical, Pencil, Repeat, Tag, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import { addPayment, deleteOccurrence, editOccurrence, removePayment, togglePaid, type Changes, type Scope } from '../lib/ops'
+import { addPayment, chainEnd, deleteOccurrence, editOccurrence, removePayment, togglePaid, type Changes, type Scope } from '../lib/ops'
 import { amountInput, fmtDate, fmtDay, freqLabel, money, parseAmount } from '../lib/format'
 import { useFx } from '../lib/fx'
 import { findOccurrence, type Occurrence } from '../shared/core'
@@ -45,7 +45,7 @@ export function Detail({ seriesId, due, onClose }: { seriesId: string; due: stri
           occ={o}
           onClose={() => setEditing(false)}
           onEdit={(ch) => {
-            if (!recurring && ch.freq === 'once') doEdit(ch, 'all')
+            if (!recurring) doEdit(ch, 'future')
             else setPendingEdit(ch)
           }}
         />
@@ -54,6 +54,7 @@ export function Detail({ seriesId, due, onClose }: { seriesId: string; due: stri
             mode="edit"
             occ={o}
             changes={pendingEdit}
+            end={chainEnd(db, o.series)}
             onClose={() => setPendingEdit(null)}
             onPick={(sc) => doEdit(pendingEdit, sc)}
           />
@@ -64,7 +65,8 @@ export function Detail({ seriesId, due, onClose }: { seriesId: string; due: stri
 
   const addPartial = () => {
     const a = parseAmount(pAmount)
-    if (!(a > 0)) return
+    if (!(a > 0)) return toast('Tutarı yaz')
+    if (a > o.remaining + 0.005) return toast(`En fazla ${money(o.remaining, o.currency)} girebilirsin`)
     commit(addPayment(o, a, pDate))
     setPartial(false)
     setPAmount('')
@@ -244,23 +246,27 @@ export function ScopeDialog({
   mode,
   occ,
   changes,
+  end,
   onPick,
   onClose,
 }: {
   mode: 'edit' | 'delete'
   occ: Occurrence
   changes?: Changes
+  /** Ödemenin şu anki bitiş tarihi. */
+  end?: string | null
   onPick: (s: Scope) => void
   onClose: () => void
 }) {
   const s = occ.series
+  // Tekrar düzeni geçmiş aylara uygulanamaz: ödenmiş kayıtlar başka tarihlere kayardı.
+  const repeatChanged = !!changes && (changes.freq !== s.freq || changes.interval !== s.interval)
   // Tekrar düzeni, para birimi gibi şablon ayarları tek bir kayıt için değiştirilemez.
   const seriesLevel =
     !!changes &&
-    (changes.freq !== s.freq ||
-      changes.interval !== s.interval ||
+    (repeatChanged ||
       changes.currency !== s.currency ||
-      changes.end_date !== s.end_date ||
+      changes.end_date !== end ||
       changes.card_paid !== s.card_paid ||
       changes.notify !== s.notify ||
       changes.note !== s.note)
@@ -277,7 +283,16 @@ export function ScopeDialog({
       title: 'Bu ve sonrakiler',
       sub: mode === 'edit' ? 'Önceki aylar olduğu gibi kalır (zam gelince bunu seç)' : 'Önceki kayıtlar kalır',
     },
-    { key: 'all', title: 'Tümü', sub: mode === 'edit' ? 'Geçmiş dahil bütün kayıtlar değişir' : 'Geçmiş dahil hepsi ve ödeme kayıtları silinir' },
+    {
+      key: 'all',
+      title: 'Tümü',
+      sub: repeatChanged
+        ? 'Tekrar düzeni geçmiş kayıtlarda değiştirilemez'
+        : mode === 'edit'
+          ? 'Geçmiş dahil bütün kayıtlar değişir'
+          : 'Geçmiş dahil hepsi ve ödeme kayıtları silinir',
+      disabled: repeatChanged,
+    },
   ]
   return (
     <Dialog onClose={onClose}>

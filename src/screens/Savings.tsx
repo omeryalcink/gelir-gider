@@ -2,7 +2,7 @@ import { ArrowDownLeft, ArrowUpRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-r
 import { useEffect, useMemo, useState } from 'react'
 import { removeRow, uid, upsertRow } from '../lib/ops'
 import { amountInput, ASSETS, assetAmount, fmtDate, money, num, parseAmount } from '../lib/format'
-import { getRates, rateOf, useFx } from '../lib/fx'
+import { getRates, isRateFor, rateOf, useFx } from '../lib/fx'
 import type { Asset, Saving } from '../shared/core'
 import { useStore } from '../store'
 import { Confirm, Page } from '../ui'
@@ -144,6 +144,7 @@ function SavingForm({ initial, onClose }: { initial: Saving | null; onClose: () 
   const [rateTouched, setRateTouched] = useState(!!initial)
   const [note, setNote] = useState(initial?.note ?? '')
   const [loadingRate, setLoadingRate] = useState(false)
+  const [noRate, setNoRate] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
 
   // Tarih ya da varlık değişince o günün kurunu getir (elle girilmediyse).
@@ -155,11 +156,15 @@ function SavingForm({ initial, onClose }: { initial: Saving | null; onClose: () 
     if (rateTouched) return
     let alive = true
     setLoadingRate(true)
+    setNoRate(false)
     getRates(date).then((r) => {
       if (!alive) return
       setLoadingRate(false)
-      const v = rateOf(r, asset)
-      if (isFinite(v)) setRateStr(amountInput(Math.round(v * 100) / 100))
+      const v = isRateFor(r, date) ? rateOf(r, asset) : NaN
+      // O günün kuru yoksa bugünkünü o günmüş gibi yazma; kullanıcı elle girsin.
+      setNoRate(!isFinite(v))
+      if (!isFinite(v)) setRateStr('')
+      else setRateStr(amountInput(Math.round(v * 100) / 100))
     })
     return () => {
       alive = false
@@ -257,7 +262,7 @@ function SavingForm({ initial, onClose }: { initial: Saving | null; onClose: () 
           <label className="item">
             <span className="t">
               1 {asset === 'XAU' ? 'gram' : a.unit} kaç TL?
-              <small>{loadingRate ? 'Kur getiriliyor…' : 'O günün kuru otomatik gelir, değiştirebilirsin'}</small>
+              <small>{loadingRate ? 'Kur getiriliyor…' : noRate && !rateTouched ? 'Bu tarihin kuru bulunamadı, elle yaz' : 'O günün kuru otomatik gelir, değiştirebilirsin'}</small>
             </span>
             <input
               className="mini"

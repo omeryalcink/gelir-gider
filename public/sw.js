@@ -11,7 +11,8 @@ self.addEventListener('activate', (e) => {
   )
 })
 
-// Sayfa ve dosyalar: önce ağ, olmazsa önbellek (her zaman güncel sürüm gelir).
+// Adında sürüm kodu olan dosyalar (assets/) hiç değişmez: önce önbellek, hemen açılır.
+// Sayfa ve diğerleri: önce ağ (güncel sürüm gelsin); ağ yoksa ya da 2,5 sn'de cevap vermezse önbellek.
 self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET') return
@@ -19,20 +20,27 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return
   e.respondWith(
     (async () => {
-      try {
-        const res = await fetch(req)
-        if (res.ok) {
-          const c = await caches.open(CACHE)
-          c.put(req, res.clone())
-        }
-        return res
-      } catch {
+      const cached = async () => (await caches.match(req)) || (req.mode === 'navigate' ? await caches.match(self.registration.scope) : undefined)
+      if (url.pathname.includes('/assets/')) {
         const hit = await caches.match(req)
         if (hit) return hit
-        if (req.mode === 'navigate') {
-          const shell = await caches.match(self.registration.scope)
-          if (shell) return shell
+      }
+      const net = fetch(req).then(async (res) => {
+        if (res.ok) {
+          const copy = res.clone()
+          const c = await caches.open(CACHE)
+          await c.put(req, copy)
         }
+        return res
+      })
+      // Önbellekten cevap verilse bile yenisi arkada inip saklansın.
+      e.waitUntil(net.catch(() => {}))
+      const slow = new Promise((r) => setTimeout(r, 2500)).then(cached)
+      try {
+        return (await Promise.race([net, slow])) || (await net)
+      } catch {
+        const hit = await cached()
+        if (hit) return hit
         throw new Error('offline')
       }
     })(),

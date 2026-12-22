@@ -4,7 +4,7 @@ import { deleteCategory, uid, upsertRow } from '../lib/ops'
 import { getRates, peekRates, rateOf, type Rates } from '../lib/fx'
 import { buildReport, deliver, fileName, makePdf, makeXlsx, preloadPdf } from '../lib/report'
 import { disablePush, enablePush, getPushState, isIOS, testNotification, type PushState } from '../lib/push'
-import { supabase } from '../lib/supabase'
+import { signOut, supabase } from '../lib/supabase'
 import { type Category, type DB, type Kind } from '../shared/core'
 import { clearLocalCopies, useStore } from '../store'
 import { Confirm, Page, Radio, Sheet, Switch } from '../ui'
@@ -23,8 +23,10 @@ const LATE_OPTIONS = [
 ))
 
 export function SettingsScreen() {
-  const { db, setSettings, toast } = useStore()
+  const { db, setSettings, flushNow, toast } = useStore()
   const s = db.settings
+  /** Çıkış istendi ama buluta gidememiş bu kadar değişiklik var. */
+  const [unsent, setUnsent] = useState(0)
   const [page, setPage] = useState<'cats' | null>(null)
   const [push, setPush] = useState<PushState | null>(null)
   const [busy, setBusy] = useState(false)
@@ -36,6 +38,12 @@ export function SettingsScreen() {
     void getPushState().then(setPush)
     void supabase?.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? null))
   }, [])
+
+  const leave = async () => {
+    clearLocalCopies()
+    await signOut().catch(() => {})
+    location.reload()
+  }
 
   const togglePush = async () => {
     setBusy(true)
@@ -82,7 +90,7 @@ export function SettingsScreen() {
       try {
         const j = JSON.parse(await f.text())
         if (!Array.isArray(j.series) || !Array.isArray(j.categories)) throw new Error('Geçersiz yedek')
-        setRestore(j)
+        setRestore({ ...j, entries: j.entries ?? [], payments: j.payments ?? [], savings: j.savings ?? [] })
       } catch {
         toast('Bu dosya bir yedek değil')
       }
@@ -238,10 +246,10 @@ export function SettingsScreen() {
           </span>
         </div>
         {supabase && (
-          <button className="item" onClick={() => {
-              clearLocalCopies()
-              void supabase!.auth.signOut().then(() => location.reload())
-            }}>
+          <button
+            className="item"
+            onClick={() => void flushNow().then((n) => (n > 0 ? setUnsent(n) : leave()))}
+          >
             <span className="ic" style={{ background: 'var(--red)' }}>
               <LogOut />
             </span>
@@ -253,6 +261,16 @@ export function SettingsScreen() {
 
       {page === 'cats' && <CategoryManager onClose={() => setPage(null)} />}
       {csvOpen && <ReportExport onClose={() => setCsvOpen(false)} />}
+      {unsent > 0 && (
+        <Confirm
+          title="Çıkış yapılsın mı?"
+          text={`${unsent} değişiklik henüz buluta gidemedi. Şimdi çıkarsan kaybolur.`}
+          ok="Yine de çık"
+          danger
+          onClose={() => setUnsent(0)}
+          onOk={() => void leave()}
+        />
+      )}
       {restore && <RestoreConfirm data={restore} onClose={() => setRestore(null)} />}
     </div>
   )
@@ -270,7 +288,10 @@ function RestoreConfirm({ data, onClose }: { data: DB; onClose: () => void }) {
       onOk={() => {
         replaceAll(data)
           .then(() => toast('Yedek geri yüklendi'))
-          .catch((e) => toast('Geri yükleme başarısız: ' + (e instanceof Error ? e.message : e)))
+          .catch((e) => {
+            console.error(e)
+            toast('Geri yükleme tamamlanamadı, kayıtların silinmedi. İnternetini kontrol edip tekrar dene.')
+          })
       }}
     />
   )
